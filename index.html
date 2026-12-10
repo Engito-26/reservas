@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reserva tu cita</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#06231a;color:#f5efdc;font:16px/1.4 system-ui,sans-serif;padding:16px}
+main{max-width:420px;margin:0 auto}
+img{display:block;width:110px;margin:0 auto}
+h1{font:bold 24px Georgia,serif;color:#d9a935;margin:6px 0;text-align:center}
+label,h2{display:block;font-size:14px;font-weight:700;color:#d9a935;margin:14px 0 6px}
+input,select{width:100%;padding:11px;border-radius:10px;border:1px solid #3d6652;background:#0f3d28;color:inherit;font:inherit}
+.tel{display:flex;gap:8px}.tel b{padding:11px;border:1px solid #3d6652;border-radius:10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{font:inherit;border-radius:10px;border:1px solid #d9a935;background:transparent;color:inherit;padding:9px 4px}
+button.on{background:#d9a935;color:#06231a;font-weight:700}
+button:disabled{border-color:#35503f;color:#8fa597;background:#0a2d1f}
+button small{display:block;font-size:11px}
+.turno{font-size:13px;margin:10px 0 6px}
+#go{width:100%;margin-top:16px;padding:13px;background:#d9a935;color:#06231a;font-weight:700}
+#go:disabled{opacity:.45}
+#msg{margin-top:12px;text-align:center;font-weight:700}
+#web{position:absolute;left:-9999px}
+p{font-size:12px;opacity:.75;text-align:center}
+</style></head><body><main>
+<img src="logo.png" alt="" onerror="this.remove()">
+<h1 id="titulo">Reserva tu cita</h1>
+<label for="n">Nombre y apellido</label><input id="n" autocomplete="name" maxlength="60">
+<label for="t">Teléfono</label><div class="tel"><b>+58</b><input id="t" inputmode="numeric" placeholder="412 1234567"></div>
+<input id="web" tabindex="-1" autocomplete="off" aria-hidden="true">
+<label for="s">Servicio</label><select id="s"></select>
+<h2>Día</h2><div class="grid" id="days"></div>
+<h2>Hora</h2><div id="hours"></div>
+<button id="go" disabled>Solicitar cita</button><div id="msg" role="status">Cargando horarios…</div>
+<p>Al reservar aceptas que la barbería te escriba por WhatsApp sobre tu cita.</p>
+</main><script>
+// PEGA AQUÍ la dirección de tu Apps Script (termina en /exec)
+const API="https://script.google.com/macros/s/AKfycbxoR-CG51nLr0KkWEW7m5qmvLxiPQdqD843_b5sPDcDFxIH9VhvIu14BEYFPAxuu9eN/exec";
+const $=i=>document.getElementById(i),DAY=864e5,OFF=-4*36e5;
+let cfg=null,busy=[],day=null,hour=null,sending=false;
+const iso=ms=>new Date(ms+OFF).toISOString().slice(0,10);
+const at=(d,min)=>Date.parse(d+"T"+String(Math.floor(min/60)).padStart(2,"0")+":"+String(min%60).padStart(2,"0")+":00-04:00");
+const fmt=min=>((Math.floor(min/60)%12)||12)+":"+String(min%60).padStart(2,"0")+(min<720?" a. m.":" p. m.");
+const serv=()=>cfg.servicios[$("s").value];
+function btn(txt,on,off,fn,sub){const b=document.createElement("button");b.type="button";b.textContent=txt;if(on)b.className="on";b.disabled=off;b.onclick=fn;if(sub){const m=document.createElement("small");m.textContent=sub;b.append(m)}return b}
+const free=(start,dur)=>!busy.some(([a,m])=>start<a+m*6e4&&start+dur*6e4>a);
+function draw(){
+  const days=[];
+  for(let i=0;i<21&&days.length<12;i++){const d=iso(Date.now()+i*DAY);if(!cfg.libres.includes(new Date(d+"T12:00Z").getUTCDay()))days.push(d)}
+  if(!days.includes(day))day=days[0];
+  $("days").replaceChildren(...days.map(d=>btn(new Date(d+"T12:00Z").toLocaleDateString("es",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"}),d===day,false,()=>{day=d;hour=null;draw()})));
+  $("hours").replaceChildren();
+  const dur=serv().d;
+  cfg.turnos.forEach(([name,a,b])=>{
+    const g=document.createElement("div");g.className="grid";
+    for(let m=a*60;m+dur<=b*60;m+=cfg.paso){
+      const s=at(day,m);if(s<=Date.now())continue;
+      const ok=free(s,dur);g.append(btn(fmt(m),hour===s,!ok,()=>{hour=s;draw()},ok?"":"Ocupado"));
+    }
+    if(g.children.length){const h=document.createElement("div");h.className="turno";h.textContent=name;$("hours").append(h,g)}
+  });
+  if(!$("hours").children.length)$("hours").textContent="No quedan horas este día.";
+  $("go").disabled=hour===null||sending;
+}
+async function load(){
+  try{
+    const r=await(await fetch(API,{cache:"no-store"})).json();
+    if(!r.config){$("msg").textContent="Las reservas aún no están activas.";return false}
+    const first=!cfg;cfg=r.config;busy=r.ocupado;
+    if(first){$("titulo").textContent=cfg.nombre;cfg.servicios.forEach((s,i)=>$("s").append(new Option(s.n+" · $"+s.p+" · "+s.d+" min",i)));$("msg").textContent=""}
+    draw();return true;
+  }catch(e){$("msg").textContent="No se pudieron cargar los horarios. Revisa tu internet.";return false}
+}
+$("s").onchange=()=>{hour=null;draw()};
+$("go").onclick=async()=>{
+  const nombre=$("n").value.trim(),t=$("t").value.replace(/\D/g,"").replace(/^58(?=\d{10}$)/,"").replace(/^0/,"");
+  if(nombre.length<3||t.length!==10){$("msg").textContent="Escribe tu nombre y un teléfono válido.";return}
+  sending=true;$("go").disabled=true;$("msg").textContent="Enviando…";
+  try{
+    const r=await(await fetch(API,{method:"POST",body:JSON.stringify({a:"reservar",nombre,telefono:"58"+t,servicio:serv().n,start:hour,web:$("web").value})})).json();
+    const text=r.ok?"✓ Solicitud enviada. El barbero te confirmará por WhatsApp.":r.error;
+    hour=null;sending=false;await load();$("msg").textContent=text;
+  }catch(e){sending=false;draw();$("msg").textContent="No se pudo enviar. Revisa tu internet e intenta de nuevo."}
+};
+load();
+</script></body></html>
